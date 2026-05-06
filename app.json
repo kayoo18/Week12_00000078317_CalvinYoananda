@@ -38,6 +38,26 @@
             "backgroundColor": "#000000"
           }
         }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Week11 to access your camera"
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow Week11 to access your photos",
+          "savePhotosPermission": "Allow Week11 to save photos to your library",
+          "isAccessMediaLocationEnabled": true
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationPermission": "Allow Week11 to access your location"
+        }
       ]
     ],
     "experiments": {
