@@ -1,9 +1,26 @@
 import { supabase } from '@/lib/supabase'; // Sesuaikan path dengan file supabase.ts kamu
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { ActivityIndicator, Alert, Button, Dimensions, Image, StyleSheet, Text, View } from 'react-native';
 import MapView, { Marker, UrlTile } from "react-native-maps";
+import * as Notifications from 'expo-notifications';
+import * as Device from 'expo-device';
+import { Platform } from 'react-native'; 
+import { LogBox } from 'react-native';
+LogBox.ignoreLogs(['expo-notifications']);
+
+
+// Pengaturan agar notifikasi tetap muncul meskipun aplikasi sedang terbuka (Foreground)
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+    shouldShowBanner: true, 
+    shouldShowList: true,   
+  }),
+});
 
 const { height } = Dimensions.get("window");
 
@@ -11,6 +28,12 @@ export default function Index() {
   const [image, setImage] = useState<string | null>(null);
   const [location, setLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [expoPushToken, setExpoPushToken] = useState(''); // State untuk menampung token perangkat
+
+  // Mengambil token notifikasi perangkat saat aplikasi pertama kali dibuka
+  useEffect(() => {
+    registerForPushNotificationsAsync().then(token => setExpoPushToken(token ?? ''));
+  }, []);
 
   const takePhotoAndUpload = async () => {
     try {
@@ -54,7 +77,7 @@ export default function Index() {
       } as any);
 
       const { data: storageData, error: storageError } = await supabase.storage
-        .from('images') // Pastikan nama bucket sesuai (di gambar terlihat folder 'camera' di dalam bucket)
+        .from('images') // Pastikan nama bucket sesuai
         .upload(`camera/${fileName}`, formData);
 
       if (storageError) throw storageError;
@@ -64,9 +87,9 @@ export default function Index() {
         .from('images')
         .getPublicUrl(`camera/${fileName}`);
 
-      // 6. Simpan ke Tabel Database 'photo'
+      // 6. Simpan ke Tabel Database 'Photo'
       const { error: dbError } = await supabase
-        .from('Photo') // Nama tabel sesuai gambar kamu
+        .from('Photo') // Nama tabel sesuai database kamu
         .insert([
           {
             latitude: coords.latitude.toString(),
@@ -75,7 +98,22 @@ export default function Index() {
           },
         ]);
 
-      if (dbError) throw dbError;
+      // JIKA PROSES DATABASE ERROR / GAGAL
+      if (dbError) {
+        await sendPushNotification(
+          expoPushToken,
+          "Gagal Menyimpan Data",
+          "Terjadi kesalahan saat memasukkan data ke Supabase."
+        );
+        throw dbError;
+      }
+
+      // JIKA BERHASIL: Memicu push notification ke HP dengan membawa koordinat lokasi
+      await sendPushNotification(
+        expoPushToken,
+        "Data Berhasil Disimpan!",
+        `Lokasi Anda berhasil dicatat ke Supabase. Lat: ${coords.latitude.toFixed(6)}, Lon: ${coords.longitude.toFixed(6)}`
+      );
 
       Alert.alert('Success', 'Foto dan Lokasi berhasil disimpan ke Supabase!');
     } catch (error: any) {
@@ -130,6 +168,69 @@ export default function Index() {
       </View>
     </View>
   );
+}
+
+// =========================================================================
+// FUNGSI MANDIRI UNTUK HANDLING NOTIFIKASI EXPO & FIREBASE (Paling Bawah)
+// =========================================================================
+
+async function sendPushNotification(expoPushToken: string, title: string, body: string) {
+  const message = {
+    to: expoPushToken,
+    sound: 'default',
+    title: title,
+    body: body,
+    data: { someData: 'goes here' },
+  };
+
+  await fetch('https://exp.host/--/api/v2/push/send', {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Accept-encoding': 'gzip, deflate',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(message),
+  });
+}
+
+async function registerForPushNotificationsAsync() {
+  let token;
+
+  if (Platform.OS === 'android') {
+    await Notifications.setNotificationChannelAsync('default', {
+      name: 'default',
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: '#FF231F7C',
+    });
+  }
+
+  if (Device.isDevice) {
+    const { status: existingStatus } = await Notifications.getPermissionsAsync();
+    let finalStatus = existingStatus;
+    if (existingStatus !== 'granted') {
+      const { status } = await Notifications.requestPermissionsAsync();
+      finalStatus = status;
+    }
+    if (finalStatus !== 'granted') {
+      alert('Failed to get push token for push notification!');
+      return;
+    }
+    
+    // Perbaikan utama: Menggunakan pemanggilan default tanpa argument projectId khusus 
+    // agar kompatibel langsung dengan aplikasi simulator/sandbox Expo Go standar
+    try {
+      token = (await Notifications.getExpoPushTokenAsync()).data;
+      console.log("Token didapat via Expo Go:", token);
+    } catch (e) {
+      console.log("Gagal mengambil token push:", e);
+    }
+  } else {
+    alert('Must use physical device for Push Notifications');
+  }
+
+  return token;
 }
 
 const styles = StyleSheet.create({
